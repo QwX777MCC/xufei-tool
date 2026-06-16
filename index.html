@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>续费过期名录提取工具</title>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:"Microsoft YaHei","微软雅黑",sans-serif;background:#f5f5f5;color:#333;line-height:1.6}
+.container{max-width:900px;margin:0 auto;padding:20px}
+h1{font-size:22px;text-align:center;margin:20px 0 4px;color:#3C3489}
+.sub{text-align:center;font-size:13px;color:#888;margin-bottom:20px}
+.drop-zone{border:2px dashed #AFA9EC;border-radius:12px;padding:40px;text-align:center;background:#FAF9FF;cursor:pointer;transition:all .2s;margin-bottom:20px}
+.drop-zone:hover,.drop-zone.dragover{border-color:#534AB7;background:#EEEDFE}
+.drop-zone p{font-size:14px;color:#888;margin:4px 0}
+.drop-zone .icon{font-size:36px;margin-bottom:8px}
+.config-row{display:flex;gap:12px;margin-bottom:20px;flex-wrap:wrap;align-items:end}
+.config-row label{font-size:12px;color:#888;display:block;margin-bottom:4px}
+.config-row input{padding:8px 12px;border:1px solid #ddd;border-radius:6px;font-size:13px;width:130px}
+.config-row button{padding:8px 20px;background:#534AB7;color:#fff;border:none;border-radius:6px;font-size:13px;cursor:pointer}
+.config-row button:hover{background:#3C3489}
+.result-section{margin-top:20px;display:none}
+.result-section.active{display:block}
+.tabs{display:flex;gap:4px;margin-bottom:0}
+.tab{padding:10px 16px;border-radius:8px 8px 0 0;font-size:13px;font-weight:500;cursor:pointer;background:#e0e0e0;color:#666;border:none}
+.tab.active{background:#EEEDFE;color:#3C3489}
+.card{border-radius:0 12px 12px 12px;border:1px solid #ddd;padding:16px 20px;background:#fff}
+.summary{margin-bottom:16px;padding:12px 16px;background:#FFF2CC;border-radius:8px;font-size:13px;color:#712B13;font-weight:500}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{background:#DDEBF7;color:#0C447C;font-weight:500;padding:8px 10px;text-align:center;border:1px solid #B4B2A9}
+td{padding:8px 10px;text-align:center;border:1px solid #e0e0e0}
+tr:nth-child(even) td{background:#fafafa}
+tr:hover td{background:#EEEDFE}
+.verify-log{margin-top:12px;padding:12px;background:#f8f8f8;border-radius:8px;max-height:300px;overflow-y:auto;font-family:"Courier New",monospace;font-size:12px;line-height:1.8;white-space:pre;display:none}
+.verify-log.active{display:block}
+.btn-group{margin-top:16px;display:flex;gap:8px}
+.btn{padding:8px 20px;border:none;border-radius:6px;font-size:13px;cursor:pointer}
+.btn-primary{background:#534AB7;color:#fff}
+.btn-primary:hover{background:#3C3489}
+.btn-outline{background:#fff;color:#534AB7;border:1px solid #534AB7}
+.btn-outline:hover{background:#EEEDFE}
+.msg{text-align:center;padding:12px;font-size:13px;margin-top:8px}
+.msg.error{color:#E24B4A}
+.msg.success{color:#1D9E75}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>续费过期名录提取</h1>
+<p class="sub">拖拽 xlsx 文件到此处 或 点击上传</p>
+<div class="drop-zone" id="dropZone">
+<div class="icon">📁</div>
+<p id="dropText">拖拽金山文档导出的 .xlsx 文件</p>
+</div>
+<input type="file" id="fileInput" accept=".xlsx" style="display:none">
+
+<div class="config-row">
+<div><label>开始日期</label><input type="date" id="startDate" value="2026-06-15"></div>
+<div><label>结束日期</label><input type="date" id="endDate" value="2026-07-01"></div>
+<div><label>&nbsp;</label><button onclick="reprocess()">刷新</button></div>
+</div>
+
+<div id="resultSection" class="result-section">
+<div class="tabs">
+<button class="tab active" onclick="switchTab(0)">职播机</button>
+<button class="tab" onclick="switchTab(1)">互动机</button>
+<button class="tab" onclick="switchTab('verify')">验证日志</button>
+</div>
+<div class="card">
+<div id="summaryRow" class="summary"></div>
+<div id="tableContainer"></div>
+<div id="verifyLog" class="verify-log"></div>
+<div class="btn-group">
+<button class="btn btn-primary" onclick="downloadExcel()">下载 Excel</button>
+<button class="btn btn-outline" onclick="downloadLog()">下载验证日志</button>
+</div>
+</div>
+<div id="msg" class="msg"></div>
+</div>
+</div>
+
+<script>
+let allGroups=[],verifyLines=[],sourceFileName='',currentTab=0,storedWorkbook=null;
+const DROP=document.getElementById('dropZone'),FILE=document.getElementById('fileInput');
+const RESULT=document.getElementById('resultSection'),SUMMARY=document.getElementById('summaryRow');
+const TABLE=document.getElementById('tableContainer'),VERIFY=document.getElementById('verifyLog');
+const MSG=document.getElementById('msg'),START=document.getElementById('startDate'),END=document.getElementById('endDate');
+
+DROP.addEventListener('click',()=>FILE.click());
+DROP.addEventListener('dragover',e=>{e.preventDefault();DROP.classList.add('dragover')});
+DROP.addEventListener('dragleave',()=>DROP.classList.remove('dragover'));
+DROP.addEventListener('drop',e=>{e.preventDefault();DROP.classList.remove('dragover');handleFile(e.dataTransfer.files[0])});
+FILE.addEventListener('change',()=>handleFile(FILE.files[0]));
+
+function parseDate(val){
+  if(val instanceof Date&&!isNaN(val))return val.toISOString().slice(0,10);
+  if(typeof val==='number'){const d=new Date((val-25569)*86400*1000);return d.toISOString().slice(0,10)}
+  if(typeof val==='string'){const t=val.trim();if(!t)return null;const m=t.match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);if(m)return m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0')}
+  return null
+}
+
+function handleFile(file){
+  if(!file)return;sourceFileName=file.name;DROP.querySelector('#dropText').textContent='已加载: '+file.name;
+  const reader=new FileReader();reader.onload=function(e){try{storedWorkbook=XLSX.read(e.target.result,{type:'array'});process(storedWorkbook)}catch(err){MSG.innerHTML='<span class="error">读取失败：'+err.message+'</span>'}};reader.readAsArrayBuffer(file)
+}
+
+function process(wb){
+  const sNames=wb.SheetNames,start=START.value,end=END.value;allGroups=[];verifyLines=[];
+  if(sNames.length<3){MSG.innerHTML='<span class="error">格式不对：需要≥3个Sheet</span>';return}
+  const cfgs=[{idx:1,name:'职播机',cc:2,dc:6,sk:2},{idx:2,name:'互动机',cc:4,dc:5,sk:2}];
+  for(let cfg of cfgs){
+    if(cfg.idx>=sNames.length)continue;
+    const sheet=wb.Sheets[sNames[cfg.idx]],rows=XLSX.utils.sheet_to_json(sheet,{header:1,defval:'',blankrows:false});
+    verifyLines.push('\n=== '+cfg.name+' (Sheet: '+sNames[cfg.idx]+') ===');verifyLines.push('日期范围: '+start+' ~ '+end);
+    const raw=[];
+    for(let i=cfg.sk;i<rows.length;i++){const row=rows[i];if(!row||row.length<Math.max(cfg.cc,cfg.dc)+1)continue;const company=String(row[cfg.cc]||'').trim();if(!company)continue;const ds=parseDate(row[cfg.dc]);if(ds&&ds>=start&&ds<=end){raw.push([ds,company]);verifyLines.push('  [MATCH] 行'+(i+1)+' | '+ds+' | '+company)}}
+    raw.sort();const groups=[];
+    for(let[d,c]of raw){if(groups.length&&groups[groups.length-1][0]===d&&groups[groups.length-1][1]===c)groups[groups.length-1][2]++;else groups.push([d,c,1])}
+    allGroups.push({name:cfg.name,groups});verifyLines.push('→ '+raw.length+' 条匹配, '+groups.length+' 组, '+new Set(raw.map(r=>r[1])).size+' 家公司')
+  }
+  renderSummary();switchTab(0);RESULT.classList.add('active');MSG.innerHTML='<span class="success">解析完成</span>'
+}
+
+function renderSummary(){let total=0,comps=new Set();for(let g of allGroups)for(let[d,c,cnt]of g.groups){total+=cnt;comps.add(c)}SUMMARY.innerHTML='合计：<b>'+total+'</b> 台设备，<b>'+comps.size+'</b> 家公司'}
+function renderTable(idx){
+  if(idx==='verify'){TABLE.innerHTML='';VERIFY.classList.add('active');VERIFY.textContent=verifyLines.join('\n');return}
+  VERIFY.classList.remove('active');const data=allGroups[idx];if(!data){TABLE.innerHTML='<p>无数据</p>';return}
+  let html='<table><thead><tr><th>序号</th><th>到期时间</th><th>公司名称</th><th>设备数</th></tr></thead><tbody>';let tc=0;
+  data.groups.forEach(([d,c,cnt],i)=>{html+='<tr><td>'+(i+1)+'</td><td>'+d+'</td><td>'+c+'</td><td'+(cnt>1?' style="color:#C00000;font-weight:500"':'')+'>'+cnt+'</td></tr>';tc+=cnt});
+  html+='<tr style="background:#FFF2CC;font-weight:500"><td>合计</td><td></td><td></td><td>'+tc+' 台</td></tr></tbody></table>';TABLE.innerHTML=html
+}
+function switchTab(tab){currentTab=tab;document.querySelectorAll('.tab').forEach((t,i)=>{t.classList.toggle('active',i===(tab==='verify'?2:tab))});renderTable(tab)}
+function reprocess(){if(!storedWorkbook){MSG.innerHTML='<span class="error">请先上传文件</span>';return}process(storedWorkbook)}
+
+async function downloadExcel(){
+  if(!allGroups.length){MSG.innerHTML='<span class="error">没有数据</span>';return}
+  MSG.innerHTML='<span class="success">生成中...</span>';const wb=new ExcelJS.Workbook();
+  for(let data of allGroups){
+    const ws=wb.addWorksheet(data.name);
+    ws.columns=[{header:'序号',key:'seq',width:8},{header:'到期时间',key:'date',width:14},{header:'公司名称',key:'company',width:42},{header:'设备数量',key:'count',width:12}];
+    const hr=ws.getRow(1);hr.height=24;hr.font={name:'微软雅黑',bold:true,size:10,color:{argb:'FF0C447C'}};hr.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFDDEBF7'}};hr.alignment={horizontal:'center',vertical:'middle'};
+    let td=0;data.groups.forEach(([d,c,cnt],i)=>{const row=ws.addRow([i+1,d,c,cnt]);row.height=20;row.font={name:'微软雅黑',size:10};row.alignment={horizontal:'center',vertical:'middle'};if(cnt>1)row.getCell(4).font={name:'微软雅黑',size:10,bold:true,color:{argb:'FFC00000'}};td+=cnt});
+    const sr=ws.addRow(['合计','','共'+data.groups.length+'条',td+'台']);sr.height=22;sr.font={name:'微软雅黑',bold:true,size:10,color:{argb:'FFC00000'}};sr.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFF2CC'}};sr.alignment={horizontal:'center',vertical:'middle'};
+    ws.eachRow(row=>{row.eachCell(cell=>{cell.border={top:{style:'thin',color:{argb:'FFB4B2A9'}},bottom:{style:'thin',color:{argb:'FFB4B2A9'}},left:{style:'thin',color:{argb:'FFB4B2A9'}},right:{style:'thin',color:{argb:'FFB4B2A9'}}})})})
+  }
+  const name=sourceFileName?sourceFileName.replace(/\.xlsx$/i,'')+'_提取结果':'续费过期名录';const buf=await wb.xlsx.writeBuffer();const blob=new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name+'.xlsx';a.click();URL.revokeObjectURL(a.href);MSG.innerHTML='<span class="success">表格已下载</span>'
+}
+
+function downloadLog(){const blob=new Blob([verifyLines.join('\n')],{type:'text/plain;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='验证日志_'+new Date().toISOString().slice(0,10)+'.txt';a.click()}
+</script>
+</body>
+</html>
